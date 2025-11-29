@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MEDLINK | Global Coordinator Agent</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    
+    <style>
+        :root { --bg-color: #0f172a; --card-bg: #1e293b; --text-color: #f8fafc; --accent-red: #ef4444; --accent-green: #22c55e; --accent-blue: #3b82f6; }
+        body { margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: var(--bg-color); color: var(--text-color); overflow: hidden; }
+        .container { display: grid; grid-template-columns: 350px 1fr; height: 100vh; }
+        .sidebar { background-color: var(--card-bg); padding: 20px; border-right: 1px solid #334155; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; }
+        
+        .header { display:flex; justify-content: space-between; align-items: center; }
+        .header h1 { margin: 0; font-size: 1.5rem; letter-spacing: 1px; }
+        .header span { color: var(--accent-blue); font-weight: bold; }
+        
+        /* RESET BUTTON STYLE */
+        .reset-btn { background: transparent; border: 1px solid #475569; color: #94a3b8; padding: 5px 10px; border-radius: 4px; cursor: pointer; font-size: 0.8rem; transition: 0.2s; }
+        .reset-btn:hover { border-color: var(--accent-red); color: var(--accent-red); }
+
+        .status-box { background: #0f172a; padding: 15px; border-radius: 8px; border: 1px solid var(--accent-green); box-shadow: 0 0 10px rgba(34, 197, 94, 0.2); }
+        .status-item { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 0.9rem; }
+        .blinking { animation: blinker 1.5s linear infinite; color: var(--accent-green); }
+        @keyframes blinker { 50% { opacity: 0; } }
+        
+        /* ALERT FEED */
+        .alert-feed { flex-grow: 1; display: flex; flex-direction: column; gap: 10px; min-height: 200px; }
+        .alert-card { background: #334155; padding: 12px; border-radius: 6px; border-left: 4px solid var(--accent-green); animation: slideIn 0.3s ease-out; }
+        .alert-card.critical { border-left: 4px solid var(--accent-red); background: #451a1a; }
+        .alert-time { font-size: 0.75rem; color: #94a3b8; }
+        .alert-msg { font-size: 0.9rem; margin-top: 4px; }
+        
+        @keyframes slideIn { from { transform: translateX(-20px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+        
+        /* REASONING TERMINAL */
+        .terminal-window { background: #000; border: 1px solid #333; border-radius: 6px; padding: 10px; font-family: 'Courier New', monospace; font-size: 0.75rem; color: #22c55e; height: 150px; overflow-y: auto; display: flex; flex-direction: column-reverse; }
+        .log-entry { margin-bottom: 4px; border-bottom: 1px solid #111; word-wrap: break-word; }
+        
+        #map { height: 100vh; width: 100%; background: #0f172a; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="sidebar">
+            <div class="header">
+                <div><h1>MEDLINK <span>AI</span></h1><p style="font-size: 0.8rem; color: #94a3b8;">Global Coordinator Agent</p></div>
+                <button onclick="resetAgent()" class="reset-btn">↺ Reset Agent</button>
+            </div>
+            
+            <div class="status-box">
+                <div class="status-item"><span class="status-label">Agent Status:</span><span class="status-value blinking">● ACTIVE / THINKING</span></div>
+                <div class="status-item"><span class="status-label">Threats Detected:</span><span class="status-value" id="total-threats">0</span></div>
+                <div class="status-item"><span class="status-label">Active Outbreaks:</span><span class="status-value" id="active-outbreaks" style="color: var(--accent-red)">0</span></div>
+            </div>
+            
+            <h3 style="margin-bottom: 5px;">Agent Reasoning Engine</h3>
+            <div class="terminal-window" id="agent-terminal"><div class="log-entry">> Agent Initialized...</div></div>
+            
+            <h3>Live Alert Feed</h3>
+            <div class="alert-feed" id="alert-feed">
+                <div class="alert-card"><div class="alert-time">System</div><div class="alert-msg">Monitoring global nodes...</div></div>
+            </div>
+        </div>
+        <div id="map"></div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+    <script>
+        // 1. MAP SETUP
+        const map = L.map('map').setView([20.5937, 78.9629], 4); 
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { attribution: '© OpenStreetMap contributors, © CARTO', maxZoom: 19 }).addTo(map);
+        
+        const processedAlerts = new Set();
+        const cityCoords = { "Mumbai": [19.0760, 72.8777], "Delhi": [28.7041, 77.1025], "Hyderabad": [17.3850, 78.4867], "London": [51.5074, -0.1278], "New York": [40.7128, -74.0060], "Tokyo": [35.6762, 139.6503], "Berlin": [52.5200, 13.4050], "Sydney": [-33.8688, 151.2093] };
+
+        // 2. AUDIO FUNCTION
+        function speak(text) {
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.rate = 1.1; 
+            window.speechSynthesis.speak(utterance);
+        }
+
+        // 3. FETCH DATA
+        function fetchAgentData() {
+            // Using full URL to ensure connection works when double-clicking file
+            fetch('http://127.0.0.1:5000/dashboard_data')
+                .then(response => response.json()).then(data => { updateDashboard(data); })
+                .catch(error => console.error('Error connecting to Agent:', error));
+        }
+
+        // 4. UPDATE UI
+        function updateDashboard(data) {
+            // Stats
+            document.getElementById('total-threats').innerText = data.stats.total_threats;
+            document.getElementById('active-outbreaks').innerText = data.stats.active_outbreaks;
+            
+            // Terminal
+            const terminal = document.getElementById('agent-terminal');
+            terminal.innerHTML = ''; 
+            data.decision_log.slice().reverse().forEach(log => {
+                const div = document.createElement('div'); div.className = 'log-entry'; div.innerText = log; terminal.appendChild(div);
+            });
+            
+            // Alert Feed
+            const feed = document.getElementById('alert-feed');
+            data.recent_alerts.forEach(alert => {
+                if (!processedAlerts.has(alert.id)) {
+                    processedAlerts.add(alert.id);
+                    
+                    // Create Card
+                    const card = document.createElement('div');
+                    card.className = `alert-card ${alert.status === 'OUTBREAK_CONFIRMED' ? 'critical' : ''}`;
+                    let actionText = alert.status === 'OUTBREAK_CONFIRMED' ? "⚠️ CRITICAL: CLUSTER CONFIRMED. ESCALATING." : `Anomaly Detected: ${alert.type}`;
+                    
+                    // Voice Trigger
+                    if(alert.status === 'OUTBREAK_CONFIRMED') { speak("Critical Alert. Cluster confirmed in " + alert.location); }
+
+                    // PDF Button
+                    let reportBtn = alert.status === 'OUTBREAK_CONFIRMED' ? 
+                        `<button onclick="downloadReport('${alert.location}', '${alert.status}')" style="margin-top:8px; background:#ef4444; color:white; border:none; padding:6px 12px; cursor:pointer; border-radius:4px; font-size:0.8rem; font-weight:bold; border: 1px solid white;">⬇️ DOWNLOAD WHO ADVISORY (PDF)</button>` : '';
+
+                    card.innerHTML = `<div class="alert-time">${alert.timestamp} | ${alert.location}</div><div class="alert-msg">${actionText}</div>${reportBtn}`;
+                    
+                    // Add to top
+                    feed.insertBefore(card, feed.firstChild);
+
+                    // --- ANTI-SPAM LOGIC: Limit to 5 Cards ---
+                    while (feed.children.length > 5) {
+                        feed.removeChild(feed.lastChild);
+                    }
+
+                    // Map Marker
+                    if (cityCoords[alert.location]) {
+                        const color = alert.status === 'OUTBREAK_CONFIRMED' ? 'red' : '#22c55e';
+                        const radius = alert.status === 'OUTBREAK_CONFIRMED' ? 300000 : 100000;
+                        L.circle(cityCoords[alert.location], { color: color, fillColor: color, fillOpacity: 0.5, radius: radius }).addTo(map).bindPopup(`<b>${alert.location}</b><br>Status: ${alert.status}`);
+                    }
+                }
+            });
+        }
+        
+        // 5. GENERATE REPORT
+        function downloadReport(location, status) {
+            fetch('http://127.0.0.1:5000/generate_report', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ location: location, status: status })
+            }).then(r => r.json()).then(data => {
+                const { jsPDF } = window.jspdf;
+                const doc = new jsPDF();
+                doc.setFont("courier", "bold"); doc.setFontSize(16); doc.text("MEDLINK AUTONOMOUS AGENT REPORT", 105, 20, null, null, "center");
+                doc.setLineWidth(0.5); doc.line(20, 25, 190, 25);
+                doc.setFont("courier", "normal"); doc.setFontSize(12);
+                const splitText = doc.splitTextToSize(data.report, 170); doc.text(splitText, 20, 40);
+                doc.setFontSize(10); doc.setTextColor(150); doc.text("Classified: MedLink Internal - Agent Generated", 105, 280, null, null, "center");
+                doc.save(`MEDLINK_WHO_Advisory_${location}.pdf`);
+            });
+        }
+
+        // 6. RESET
+        function resetAgent() {
+            if(confirm("Reset the Agent's memory? This will clear all data.")) {
+                fetch('http://127.0.0.1:5000/reset', { method: 'POST' }).then(() => location.reload()); 
+            }
+        }
+
+        // Run every 1 second
+        setInterval(fetchAgentData, 1000);
+    </script>
+</body>
+</html>
